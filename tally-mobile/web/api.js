@@ -15,6 +15,7 @@ export const api = {
   /** With `seen`, the computer answers as soon as something changes, or after 20 seconds. */
   pulse: (seen, signal) => call('GET', seen ? `/api/pulse?seen=${encodeURIComponent(seen)}` : '/api/pulse', undefined, signal),
   refresh: () => call('POST', '/api/refresh', {}),
+  allowEntries: (on) => call('PUT', '/api/allow-entries', { on }),
   company: (id) => call('GET', `/api/company/${id}`),
   voucher: (id, voucherId) => call('GET', `/api/company/${id}/voucher/${voucherId}`),
   saveSettings: (id, settings) => call('PUT', `/api/company/${id}/settings`, settings),

@@ -50,7 +50,7 @@ export const Input = ({ label, hint, error, value, onInput, type = 'text', ...re
 /** A number box that brings up the iPhone number pad and keeps only digits and one point. */
 export const cleanNumber = (s) => { const [a, ...b] = s.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.'); return b.length ? `${a}.${b.join('')}` : a; };
 export const NumberInput = ({ onInput, ...p }) => html`<${Input} ...${p} inputmode="decimal" onInput=${(v) => onInput(cleanNumber(v))} />`;
-export const Toggle = ({ label, hint, value, onChange }) => html`<label class="toggle"><span><span>${label}</span>${hint && html`<span class="row-sub">${hint}</span>`}</span><input type="checkbox" role="switch" checked=${value} onChange=${(e) => onChange(e.target.checked)} /><i aria-hidden="true"></i></label>`;
+export const Toggle = ({ label, hint, value, onChange }) => html`<label class="toggle"><span><span>${label}</span>${hint && html`<span class="row-sub">${hint}</span>`}</span><input type="checkbox" role="switch" checked=${value} onChange=${(e) => { const on = e.target.checked; e.target.checked = value; onChange(on); }} /><i aria-hidden="true"></i></label>`;
 
 /** A box that opens a searchable list. options: [{ value, title, sub, end }] */
 export function Picker({ label, value, options, onChange, placeholder = 'Choose', error, hint, search = true, onNew, newLabel, allowNone }) {

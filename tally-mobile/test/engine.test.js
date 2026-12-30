@@ -14,7 +14,7 @@ const wait = async (what, ok, ms = 8000) => { const end = Date.now() + ms; for (
 async function setup(t, { timeout = 1500 } = {}) {
   const tally = mockTally(), port = await tally.listen();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-test-')), store = new Store(dir);
-  store.write('config.json', { pcs: [{ host: '127.0.0.1', port }] });
+  store.write('config.json', { allowEntries: true, pcs: [{ host: '127.0.0.1', port }] });
   const make = () => new Engine({ store: new Store(dir), idleMs: 40, timeout, log: (e) => { throw e; } });
   const ctx = { tally, port, dir, make, engine: make() };
   ctx.engine.start();
@@ -183,4 +183,19 @@ test('one company open on two PCs is read once, and companies on different PCs a
   assert.equal(ctx.engine.pulse().companies.length, 4);
   await ctx.tally.close();
   await wait('the second PC takes over', () => { const c = ctx.engine.pulse().companies; return c.find((x) => x.name === 'Suvarna Jewels').online && !c.find((x) => x.name === 'Moti Trading').online; });
+});
+
+test('read only: nothing is written to Tally until the owner turns entries on', async (t) => {
+  const ctx = await setup(t), co = await ctx.company('Suvarna Jewels'), sale = () => ({ id: randomUUID(), companyId: co.id, kind: 'sale', data: { date: today, party: 'Meera Bangles', lines: [line(co.items[0], 1)] } });
+  // One entry is already waiting when read only is turned on.
+  book(ctx, co.name).open = false; await wait('closed', () => !ctx.engine.pulse().companies.find((c) => c.id === co.id).online);
+  const early = sale(); ctx.engine.add(early); ctx.engine.setAllowEntries(false); book(ctx, co.name).open = true;
+  await wait('open again', () => ctx.engine.pulse().companies.find((c) => c.id === co.id).online);
+  for (const kind of ['sale', 'party', 'item', 'receipt']) assert.throws(() => ctx.engine.add({ ...sale(), kind }), /Read only is on/);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(ctx.tally.imports, 0);
+  const restarted = ctx.make(); assert.equal(restarted.allowEntries, false, 'stays read only after a restart');
+  const fresh = new Engine({ store: new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'tm-test-'))) }); assert.equal(fresh.allowEntries, false, 'a new installation starts read only');
+  ctx.engine.setAllowEntries(true);
+  assert.equal((await ctx.done(early.id)).status, 'posted'); assert.equal(ctx.tally.imports, 1);
 });

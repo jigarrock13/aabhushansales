@@ -103,6 +103,8 @@ export function createStore(api, db) {
     },
     async retryEntry(e) { if (state.outbox.some((x) => x.id === e.id && !x.sent)) await patchOutbox(e.id, { error: undefined }); else await api.retryEntry(e.id); await sync(); },
     async removeEntry(e) { const local = state.outbox.find((x) => x.id === e.id); if (!local || local.sent || state.pulse.entries.some((x) => x.id === e.id)) await api.removeEntry(e.id); await changeOutbox((list) => list.filter((x) => x.id !== e.id)); set({ pulse: { ...state.pulse, entries: state.pulse.entries.filter((x) => x.id !== e.id) } }); sync(); },
+    readOnly: () => state.pulse.allowEntries === false,
+    async allowEntries(on) { await api.allowEntries(on); set({ pulse: { ...state.pulse, allowEntries: on } }); await sync(); },
     async saveSettings(id, settings) { const saved = await api.saveSettings(id, settings); const data = { ...state.data, [id]: { ...state.data[id], settings: saved } }; set({ data }); sync(); },
     async voucher(companyId, v) {
       const key = `voucher:${companyId}:${v.id}`;

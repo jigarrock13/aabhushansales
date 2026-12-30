@@ -5,6 +5,7 @@ import { computeBill, sameState, entryRef, rupeesText, todayIso } from '../share
 import { ApiError } from '../web/api.js';
 
 export function demoApi() {
+  let allowed = true;
   const books = new Books(), entries = [], settings = new Map(), views = new Map();
   const find = (id) => books.companies.find((c) => c.guid === id);
   const detail = (v) => ({ ...v, amount: Math.abs(v.amount), placeOfSupply: '', gstin: '', address: '', ref: v.ref ?? '', cancelled: false, ledgers: v.ledgers.map((l) => ({ ...l, bills: l.bills ?? [] })) });
@@ -43,8 +44,8 @@ export function demoApi() {
 
   const need = (id) => { const c = find(id); if (!c) throw new ApiError(404, 'Not found.'); return c; };
   return {
-    async pair() {}, async refresh() {},
-    async pulse() { return structuredClone({ now: Date.now(), companies: books.companies.map((c) => { const v = view(c); return { id: v.id, name: v.name, order: v.order, online: true, version: v.version, syncedAt: v.syncedAt }; }), entries: entries.map(({ data, ...e }) => e) }); },
+    async pair() {}, async refresh() {}, async allowEntries(on) { allowed = on; },
+    async pulse() { return structuredClone({ now: Date.now(), allowEntries: allowed, companies: books.companies.map((c) => { const v = view(c); return { id: v.id, name: v.name, order: v.order, online: true, version: v.version, syncedAt: v.syncedAt }; }), entries: entries.map(({ data, ...e }) => e) }); },
     async company(id) { return structuredClone(view(need(id))); },
     async voucher(id, voucherId) { await new Promise((r) => setTimeout(r, 350)); const v = need(id).vouchers.find((x) => x.id === voucherId); if (!v) throw new ApiError(422, 'This entry is no longer in Tally.'); return structuredClone(detail(v)); },
     async saveSettings(id, value) { const s = settings.get(id); settings.set(id, { saved: s.saved + 1, value: { ...s.value, ...structuredClone(value), checked: true } }); return structuredClone(settings.get(id).value); },

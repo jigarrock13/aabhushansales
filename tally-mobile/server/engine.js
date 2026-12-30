@@ -19,6 +19,8 @@ export class Engine {
     this.entries = store.read('entries.json', []);
     // Anything that was on its way when the program stopped must be looked up in Tally, not sent again.
     for (const e of this.entries) if (e.status === 'sending') e.status = 'checking';
+    // Until the owner turns entries on, this program only reads. Nothing is ever written to Tally.
+    this.allowEntries = store.read('config.json', {}).allowEntries === true;
     this.setPcs(store.read('config.json', {}).pcs ?? [{ host: 'localhost', port: 9000 }], false);
   }
 
@@ -150,8 +152,13 @@ export class Engine {
       voucherTypes: c.voucherTypes.map((t) => ({ ...t, base: baseType(t.name, c.voucherTypes) })), vouchers: Object.values(c.byMonth).flat(), bills: c.bills, settings: c.settings };
   }
   pulse() {
-    return { now: Date.now(), rev: this.rev, companies: [...this.companies.values()].sort((a, b) => a.order - b.order).map((c) => ({ id: c.id, name: c.name, order: c.order, online: Boolean(c.online), version: c.version, syncedAt: c.syncedAt ?? null })),
+    return { now: Date.now(), rev: this.rev, allowEntries: this.allowEntries, companies: [...this.companies.values()].sort((a, b) => a.order - b.order).map((c) => ({ id: c.id, name: c.name, order: c.order, online: Boolean(c.online), version: c.version, syncedAt: c.syncedAt ?? null })),
       entries: this.entries.slice(-300).map(({ data, ...e }) => e) };
+  }
+  setAllowEntries(on) {
+    this.allowEntries = on === true;
+    this.store.write('config.json', { ...this.store.read('config.json', {}), allowEntries: this.allowEntries });
+    this.#touch(); this.wake();
   }
   requestRefresh() { for (const c of this.companies.values()) { c.force = true; c.forceMonths = true; } this.wake(); }
 
@@ -177,6 +184,7 @@ export class Engine {
   add({ id, companyId, kind, data }) {
     if (!/^[0-9a-f-]{36}$/i.test(id ?? '') || !KINDS.includes(kind) || typeof data !== 'object' || !data) throw new EntryError('This entry is not complete.');
     const known = this.entries.find((e) => e.id === id);
+    if (!known && !this.allowEntries) throw new EntryError('Read only is on, so nothing was sent to Tally. Turn on entries in Settings first.');
     if (known) return known; // the phone asked twice; it is the same entry
     const c = this.companies.get(companyId);
     if (!c?.settings) throw new EntryError('This company has not been read from Tally yet.');
@@ -214,7 +222,7 @@ export class Engine {
   }
 
   async #deliver(c) {
-    const due = () => this.entries.find((e) => e.companyId === c.id && ['waiting', 'checking'].includes(e.status));
+    const due = () => this.allowEntries && this.entries.find((e) => e.companyId === c.id && ['waiting', 'checking'].includes(e.status));
     let posted = 0;
     for (let e = due(); e && !this.stopped; e = due()) {
       try { await this.#deliverOne(c, e); } catch (err) {
@@ -248,6 +256,7 @@ export class Engine {
     }
     // Checked at the last moment: Tally can post into whichever company is open if the named one has just been closed.
     if (!(await pc.companies()).some((x) => x.name === c.name)) throw new TallyError('offline', `${c.name} was closed in Tally.`);
+    if (!this.allowEntries) return; // turned off while this entry was being checked
     e.attempts++; e.status = 'sending';
     this.#saveEntries();
     let result;

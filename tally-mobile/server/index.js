@@ -86,6 +86,7 @@ export function createApp({ store, engine, auth, relay = null, log = console.err
       if (query.has('seen')) await engine.waitForChange(query.get('seen'), 20e3);
       return send(200, engine.pulse());
     }
+    if (url === '/api/allow-entries' && req.method === 'PUT') { engine.setAllowEntries((await readBody(req)).on); return send(200, { ok: true }); }
     if (url === '/api/refresh' && req.method === 'POST') { engine.requestRefresh(); return send(200, { ok: true }); }
     let m;
     if ((m = url.match(/^\/api\/company\/(\w+)$/))) { const v = engine.view(m[1]); return v ? send(200, v) : send(404, { error: 'This company has not been read from Tally yet.' }); }
@@ -108,7 +109,7 @@ export function createApp({ store, engine, auth, relay = null, log = console.err
       if (url === '/admin.js') return file(send, url, adminFile('admin.js'));
       if (url === '/status') {
         const code = auth.liveCode();
-        return send(200, { pcs: engine.pcs.map((p) => ({ host: p.host, port: p.port, status: p.status, open: p.open })), companies: engine.pulse().companies, address: store.read('config.json', {}).address ?? '', link: relay?.status ?? null,
+        return send(200, { pcs: engine.pcs.map((p) => ({ host: p.host, port: p.port, status: p.status, open: p.open })), companies: engine.pulse().companies, allowEntries: engine.allowEntries, address: store.read('config.json', {}).address ?? '', link: relay?.status ?? null,
           waiting: engine.entries.filter((e) => e.status !== 'posted').map((e) => ({ ref: e.ref, title: e.title, status: e.status, error: e.error })), code: code && { text: code.text, until: code.until }, devices: auth.devices.map(({ token, ...d }) => d) });
       }
       const buf = files.get(url);
@@ -116,6 +117,7 @@ export function createApp({ store, engine, auth, relay = null, log = console.err
     }
     const body = await readBody(req);
     if (url === '/code') { auth.newCode(); return send(200, { ok: true }); }
+    if (url === '/allow-entries') { engine.setAllowEntries(body.on); return send(200, { ok: true }); }
     if (url === '/unpair') { auth.remove(body.id); return send(200, { ok: true }); }
     if (url === '/pcs') {
       const pcs = (body.pcs ?? []).map((p) => ({ host: String(p.host).trim(), port: Number(p.port) || 9000 }));

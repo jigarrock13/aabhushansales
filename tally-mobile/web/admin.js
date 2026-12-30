@@ -27,6 +27,7 @@ async function load() {
   const same = (a, b) => a.host === b.host && a.port === b.port;
   $('pcs').replaceChildren(...s.pcs.map((p) => row(`${p.host}, port ${p.port}`, p.status === 'Connected' ? (p.open.length ? `Connected. Open: ${p.open.join(', ')}.` : 'Connected, but no company is open.') : p.status, s.pcs.length > 1 ? quiet('Remove', () => post('/pcs', { pcs: s.pcs.filter((x) => !same(x, p)) })) : null, p.status !== 'Connected')));
   $('addPc').onsubmit = (e) => { e.preventDefault(); const p = { host: $('host').value.trim(), port: Number($('port').value) || 9000 }; if (!s.pcs.some((x) => same(x, p))) post('/pcs', { pcs: [...s.pcs, p] }); $('host').value = ''; };
+  $('allow').replaceChildren(row(s.allowEntries ? 'On' : 'Read only', s.allowEntries ? 'Bills and other entries saved on the phone go into Tally.' : 'The phone can only look. Nothing can be written to Tally.', quiet(s.allowEntries ? 'Make it read only' : 'Turn on entries', () => (s.allowEntries || confirm('Entries saved on the phone will go into your real Tally books. Turn them on?')) && post('/allow-entries', { on: !s.allowEntries }))));
   $('link').textContent = !s.address ? 'Not set up yet.' : `${s.address}. ${s.link ?? 'Not running'}`;
   $('waitingBox').hidden = !s.waiting.length;
   $('waiting').replaceChildren(...s.waiting.map((w) => row(`${w.title} (${w.ref})`, w.error ?? 'Waiting for Tally', null, Boolean(w.error))));

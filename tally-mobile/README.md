@@ -21,7 +21,7 @@ The helper is a small program on one office PC. The private link is a small rela
 **Cost:** nothing. There is no monthly fee, no website to buy and no extra app for the iPhone. Cloudflare's free plan allows 100,000 requests a day, far more than one phone uses.
 
 > **Test it before you trust it.** This was tested against a practice Tally that copies how TallyPrime behaves, not against a real TallyPrime.
-> Do step 4 with a test company before you make a real bill.
+> Do step 5 with a test company before you make a real bill.
 
 ## Setting it up (about 20 minutes, once)
 
@@ -57,7 +57,13 @@ The installer does the rest: it installs the helper, makes the private link, set
 
 Only one phone can be paired. If you change or lose your phone, choose **Remove this phone** on the control page. The old phone loses access straight away.
 
-### 4. Test with a practice company
+### 4. Look first, then turn on entries
+
+The app starts **read only**: the phone shows everything, and nothing can be written to Tally. Compare its figures with Tally for as long as you like. You can also check **Settings > Billing setup** for each company in the meantime.
+
+When you are ready to make bills, turn on **Settings > Make entries from this phone**, or use the control page on the PC. You can go back to read only at any time.
+
+### 5. Test with a practice company
 
 1. In Tally, back up your companies. Then create a company called TEST with one customer, one item and the ledgers you use for bills.
 2. In the app, choose TEST and make one of each entry you plan to use.
@@ -89,6 +95,7 @@ This lets only the helper PC in. Tally's port has no password, so do not open it
 | You see | Do this |
 | --- | --- |
 | Not open in Tally | Open that company in Tally on its PC. |
+| No **+** button | Read only is on. Turn on entries in Settings. |
 | Offline | Check that the PC is on, signed in to Windows and connected to the internet. The control page shows whether the private link is connected. |
 | Checking with Tally, for a long time | A window or message may be open on the Tally screen. Close it. |
 | Did not go into Tally | Tap it. Tally's reason is shown, with a button to fix the entry. |

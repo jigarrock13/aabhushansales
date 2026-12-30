@@ -5,10 +5,10 @@ import { rs, count, nearDate, dayMonth, month, when, weekday } from '../format.j
 import { todayIso, addDays } from '../shared/gst.js';
 
 export function LinkState() {
-  const { state } = useApp(), all = state.pulse.companies, shown = state.selected === 'all' ? all : all.filter((c) => c.id === state.selected);
+  const { state, readOnly } = useApp(), all = state.pulse.companies, shown = state.selected === 'all' ? all : all.filter((c) => c.id === state.selected);
   const closed = shown.filter((c) => !c.online), oldest = Math.min(...shown.map((c) => c.syncedAt ?? 0));
   const [tone, text] = state.link === 'connecting' ? ['wait', 'Connecting'] : state.link === 'offline' ? ['off', `Offline. Figures from ${when(oldest)}`]
-    : !closed.length ? ['live', 'Live from Tally'] : closed.length < shown.length ? ['wait', `${closed.map((c) => c.name).join(', ')} not open in Tally`] : ['off', `Not open in Tally. Figures from ${when(oldest)}`];
+    : !closed.length ? ['live', readOnly ? 'Live from Tally, read only' : 'Live from Tally'] : closed.length < shown.length ? ['wait', `${closed.map((c) => c.name).join(', ')} not open in Tally`] : ['off', `Not open in Tally. Figures from ${when(oldest)}`];
   return html`<p class="link link-${tone}" role="status"><i></i>${text}</p>`;
 }
 

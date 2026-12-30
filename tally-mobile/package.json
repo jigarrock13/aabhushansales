@@ -1,0 +1,13 @@
+{
+  "name": "tally-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tally on an iPhone: live dashboard and billing for every company open in Tally",
+  "type": "module",
+  "engines": { "node": ">=20.10" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test",
+    "practice": "node mock/practice.js"
+  }
+}

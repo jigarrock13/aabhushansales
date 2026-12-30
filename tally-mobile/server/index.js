@@ -1,17 +1,17 @@
 // Tally Mobile helper. Two local servers, both reachable only from this PC:
-//   8123  the phone app. A private link (Tailscale or Cloudflare Tunnel) carries it to the iPhone.
+//   8123  the phone app. The private link (relay.js) carries it to the iPhone.
 //   8124  the control page on this PC: Tally status, pairing, and which PCs to read. Never put this one online.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
 import { Engine } from './engine.js';
 import { Auth, COOKIE } from './auth.js';
 import { EntryError } from './build.js';
 import { TallyError } from './tally.js';
+import { Relay } from './relay.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
@@ -52,7 +52,8 @@ function serve(handler, log) {
     };
     try {
       if (req.method !== 'GET' && !sameOrigin(req)) return send(403, { error: 'Not allowed.' });
-      await handler(req, new URL(req.url, 'http://x').pathname, send);
+      const url = new URL(req.url, 'http://x');
+      await handler(req, url.pathname, send, url.searchParams);
     } catch (e) {
       if (res.headersSent) return res.end();
       if (e instanceof EntryError) return send(422, { error: e.message });
@@ -62,11 +63,11 @@ function serve(handler, log) {
   });
 }
 
-export function createApp({ store, engine, auth, log = console.error }) {
+export function createApp({ store, engine, auth, relay = null, log = console.error }) {
   const files = appFiles();
   const file = (send, name, buf) => send(200, buf, { 'Content-Type': TYPES[path.extname(name)] ?? TYPES['.html'], 'Cache-Control': 'no-cache' });
 
-  const phone = serve(async (req, url, send) => {
+  const phone = serve(async (req, url, send, query) => {
     if (!url.startsWith('/api/')) {
       const buf = req.method === 'GET' && files.get(url);
       return buf ? file(send, url, buf) : send(404, { error: 'Not found.' });
@@ -79,7 +80,12 @@ export function createApp({ store, engine, auth, log = console.error }) {
     }
     const device = auth.check(req.headers.cookie);
     if (!device) return send(401, { error: 'This phone is not paired.' });
-    if (url === '/api/pulse') return send(200, engine.pulse());
+    if (url === '/api/pulse') {
+      // With ?seen= the answer is held back until something changes, so the phone hears of it at once.
+      engine.watched();
+      if (query.has('seen')) await engine.waitForChange(query.get('seen'), 20e3);
+      return send(200, engine.pulse());
+    }
     if (url === '/api/refresh' && req.method === 'POST') { engine.requestRefresh(); return send(200, { ok: true }); }
     let m;
     if ((m = url.match(/^\/api\/company\/(\w+)$/))) { const v = engine.view(m[1]); return v ? send(200, v) : send(404, { error: 'This company has not been read from Tally yet.' }); }
@@ -102,7 +108,7 @@ export function createApp({ store, engine, auth, log = console.error }) {
       if (url === '/admin.js') return file(send, url, adminFile('admin.js'));
       if (url === '/status') {
         const code = auth.liveCode();
-        return send(200, { pcs: engine.pcs.map((p) => ({ host: p.host, port: p.port, status: p.status, open: p.open })), companies: engine.pulse().companies, address: store.read('config.json', {}).address ?? '',
+        return send(200, { pcs: engine.pcs.map((p) => ({ host: p.host, port: p.port, status: p.status, open: p.open })), companies: engine.pulse().companies, address: store.read('config.json', {}).address ?? '', link: relay?.status ?? null,
           waiting: engine.entries.filter((e) => e.status !== 'posted').map((e) => ({ ref: e.ref, title: e.title, status: e.status, error: e.error })), code: code && { text: code.text, until: code.until }, devices: auth.devices.map(({ token, ...d }) => d) });
       }
       const buf = files.get(url);
@@ -116,27 +122,9 @@ export function createApp({ store, engine, auth, log = console.error }) {
       if (!pcs.length || pcs.some((p) => !/^[a-z0-9._-]+$/i.test(p.host) || p.port < 1 || p.port > 65535)) throw new EntryError('Check the computer name or IP address.');
       engine.setPcs(pcs); return send(200, { ok: true });
     }
-    if (url === '/address') {
-      const address = String(body.address ?? '').trim().replace(/\/+$/, '');
-      if (address && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(address)) throw new EntryError('The address must start with https://');
-      store.write('config.json', { ...store.read('config.json', {}), address }); return send(200, { ok: true });
-    }
     send(404, { error: 'Not found.' });
   }, log);
   return { phone, admin };
-}
-
-/** Fills in the phone address by itself when Tailscale is set up on this PC. */
-function findTailscaleAddress(store) {
-  if (store.read('config.json', {}).address) return;
-  const exe = process.platform === 'win32' ? path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe') : 'tailscale';
-  execFile(exe, ['status', '--json'], { timeout: 8000, windowsHide: true }, (err, out) => {
-    if (err) return;
-    try {
-      const name = JSON.parse(out).Self?.DNSName?.replace(/\.$/, '');
-      if (name && !store.read('config.json', {}).address) store.write('config.json', { ...store.read('config.json', {}), address: `https://${name}` });
-    } catch { /* leave the box empty */ }
-  });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -145,11 +133,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const log = (e) => { const line = `${new Date().toISOString()} ${e?.stack ?? e}\n`; process.stderr.write(line); try { if (fs.existsSync(logFile) && fs.statSync(logFile).size > 2e6) fs.renameSync(logFile, logFile + '.old'); fs.appendFileSync(logFile, line); } catch { /* the log is not worth stopping for */ } };
   process.on('uncaughtException', log); process.on('unhandledRejection', log);
   const engine = new Engine({ store, log }), auth = new Auth(store);
-  const { phone, admin } = createApp({ store, engine, auth, log });
-  const port = Number(process.env.PORT ?? 8123), adminPort = Number(process.env.ADMIN_PORT ?? 8124);
+  const port = Number(process.env.PORT ?? 8123), saved = store.read('config.json', {}).relay, relay = saved?.url ? new Relay({ ...saved, port, log }) : null;
+  const { phone, admin } = createApp({ store, engine, auth, relay, log }), adminPort = Number(process.env.ADMIN_PORT ?? 8124);
   const busy = (e) => { console.error(e.code === 'EADDRINUSE' ? 'Tally Mobile is already running on this computer.' : e.message); process.exit(1); };
   phone.on('error', busy).listen(port, '127.0.0.1', () => admin.on('error', busy).listen(adminPort, '127.0.0.1', () => {
-    engine.start(); findTailscaleAddress(store);
+    engine.start(); relay?.start();
     console.log(`Tally Mobile is running.\nOpen http://localhost:${adminPort} on this computer.`);
   }));
 }

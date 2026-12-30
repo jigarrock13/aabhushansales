@@ -1,16 +1,17 @@
 // Keeps a fresh copy of every open company, and delivers entries from the phone into Tally exactly once.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Tally, TallyError } from './tally.js';
 import { buildEntry, EntryError } from './build.js';
 import { classify, suggestSettings, baseType } from './setup.js';
 import { todayIso, addDays, entryRef } from '../shared/gst.js';
 
-const IDLE_MS = 8000, FULL_REFRESH_MS = 10 * 60e3, ALL_MONTHS_MS = 6 * 3600e3;
+// While the phone is open Tally is asked every few seconds whether anything changed; otherwise now and then.
+const WATCHED_MS = 2500, UNWATCHED_MS = 15000, FULL_REFRESH_MS = 10 * 60e3, ALL_MONTHS_MS = 6 * 3600e3;
 const KINDS = ['sale', 'purchase', 'receipt', 'payment', 'party', 'item'];
 
 export class Engine {
-  constructor({ store, idleMs = IDLE_MS, timeout, log = () => {} }) {
-    Object.assign(this, { store, idleMs, timeout, log, companies: new Map(), pcs: [], loops: new Map(), stopped: false });
+  constructor({ store, idleMs = null, timeout, log = () => {} }) {
+    Object.assign(this, { store, idleMs, timeout, log, companies: new Map(), pcs: [], loops: new Map(), stopped: false, run: randomBytes(4).toString('hex'), count: 0, listeners: new Set(), watchedAt: 0 });
     for (const file of store.list('companies')) {
       const c = store.read(file, null);
       if (c?.id) this.companies.set(c.id, { ...c, online: false, pc: null });
@@ -27,7 +28,7 @@ export class Engine {
       const t = new Tally({ host, port, ...(this.timeout ? { timeout: this.timeout } : {}) });
       return old.get(t.key) ?? Object.assign(t, { status: 'Connecting', open: [] });
     });
-    for (const p of old.values()) if (!this.pcs.includes(p)) for (const c of this.companies.values()) if (c.pc === p) { c.online = false; c.pc = null; }
+    for (const p of old.values()) if (!this.pcs.includes(p)) for (const c of this.companies.values()) if (c.pc === p) this.#setOpen(c, null);
     if (save) this.store.write('config.json', { ...this.store.read('config.json', {}), pcs: this.pcs.map(({ host, port }) => ({ host, port })) });
     if (this.started) this.start();
   }
@@ -39,16 +40,28 @@ export class Engine {
   async stop() { this.stopped = true; this.wake(); await Promise.allSettled(this.loops.values()); }
   wake() { for (const pc of this.pcs) pc.wake?.(); }
 
+  /** Changes whenever anything the phone shows has changed. */
+  get rev() { return `${this.run}.${this.count}`; }
+  #touch() { this.count++; for (const l of this.listeners) l(); }
+  #setOpen(c, pc) { const online = Boolean(pc), moved = c.online !== online; c.online = online; c.pc = pc; if (moved) this.#touch(); }
+  /** Waits until something changes, or the time is up. */
+  waitForChange(seen, ms) {
+    if (seen !== this.rev) return Promise.resolve();
+    return new Promise((resolve) => { const done = () => { clearTimeout(t); this.listeners.delete(done); resolve(); }, t = setTimeout(done, ms); this.listeners.add(done); });
+  }
+  /** The phone is looking: check Tally now if it has been a while, and often from here on. */
+  watched() { const away = Date.now() - this.watchedAt > 40e3; this.watchedAt = Date.now(); if (away) this.wake(); }
+
   async #loop(pc) {
     while (!this.stopped && this.pcs.includes(pc)) {
       pc.again = false;
       try { await this.#visit(pc); } catch (e) {
         pc.status = e.message; pc.open = [];
-        for (const c of this.companies.values()) if (c.pc === pc) { c.online = false; c.pc = null; }
+        for (const c of this.companies.values()) if (c.pc === pc) this.#setOpen(c, null);
         if (!(e instanceof TallyError)) this.log(e);
       }
       if (pc.again || this.stopped) continue;
-      await new Promise((resolve) => { const t = setTimeout(resolve, this.idleMs); pc.wake = () => { pc.again = true; clearTimeout(t); resolve(); }; });
+      await new Promise((resolve) => { const t = setTimeout(resolve, this.idleMs ?? (Date.now() - this.watchedAt < 40e3 ? WATCHED_MS : UNWATCHED_MS)); pc.wake = () => { pc.again = true; clearTimeout(t); resolve(); }; });
     }
     this.loops.delete(pc);
   }
@@ -63,11 +76,11 @@ export class Engine {
       if (!c) this.companies.set(id, c = { id, name: row.name, version: 0, order: this.companies.size });
       // The same company can be open on several PCs that share one data folder: the first one found serves it.
       if (c.pc && c.pc !== pc && c.online && this.pcs.includes(c.pc)) continue;
-      here.add(c); c.pc = pc; c.online = true;
+      here.add(c); this.#setOpen(c, pc);
       await this.#refreshIfNeeded(c, row);
       await this.#deliver(c);
     }
-    for (const c of this.companies.values()) if (c.pc === pc && !here.has(c)) { c.online = false; c.pc = null; }
+    for (const c of this.companies.values()) if (c.pc === pc && !here.has(c)) this.#setOpen(c, null);
   }
 
   async #refreshIfNeeded(c, row) {
@@ -126,6 +139,7 @@ export class Engine {
     c.version = Math.max(Date.now(), (c.version ?? 0) + 1);
     const { pc, online, force, ...rest } = c;
     this.store.write(`companies/${c.id}.json`, rest);
+    this.#touch();
   }
 
   /** What the phone sees of a company. */
@@ -136,7 +150,7 @@ export class Engine {
       voucherTypes: c.voucherTypes.map((t) => ({ ...t, base: baseType(t.name, c.voucherTypes) })), vouchers: Object.values(c.byMonth).flat(), bills: c.bills, settings: c.settings };
   }
   pulse() {
-    return { now: Date.now(), companies: [...this.companies.values()].sort((a, b) => a.order - b.order).map((c) => ({ id: c.id, name: c.name, order: c.order, online: Boolean(c.online), version: c.version, syncedAt: c.syncedAt ?? null })),
+    return { now: Date.now(), rev: this.rev, companies: [...this.companies.values()].sort((a, b) => a.order - b.order).map((c) => ({ id: c.id, name: c.name, order: c.order, online: Boolean(c.online), version: c.version, syncedAt: c.syncedAt ?? null })),
       entries: this.entries.slice(-300).map(({ data, ...e }) => e) };
   }
   requestRefresh() { for (const c of this.companies.values()) { c.force = true; c.forceMonths = true; } this.wake(); }
@@ -182,6 +196,7 @@ export class Engine {
     const old = Date.now() - 120 * 864e5;
     this.entries = this.entries.filter((e) => e.status !== 'posted' || e.createdAt > old);
     this.store.write('entries.json', this.entries);
+    this.#touch();
   }
   retry(id) {
     const e = this.entries.find((x) => x.id === id);

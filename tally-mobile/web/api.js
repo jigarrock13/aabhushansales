@@ -1,9 +1,9 @@
 // Talks to the helper on the Tally computer.
 export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
 
-async function call(method, url, body) {
+async function call(method, url, body, signal) {
   let res;
-  const stop = AbortSignal.timeout?.(url.includes('/voucher/') ? 70000 : 25000);
+  const stop = signal ?? AbortSignal.timeout?.(url.includes('/voucher/') ? 70000 : 25000);
   try { res = await fetch(url, { method, signal: stop, credentials: 'same-origin', cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }); } catch { throw new ApiError(0, 'The Tally computer cannot be reached right now.'); }
   let data = null;
   try { data = await res.json(); } catch { /* a proxy's own error page */ }
@@ -12,7 +12,8 @@ async function call(method, url, body) {
 }
 export const api = {
   pair: (code, name) => call('POST', '/api/pair', { code, name }),
-  pulse: () => call('GET', '/api/pulse'),
+  /** With `seen`, the computer answers as soon as something changes, or after 20 seconds. */
+  pulse: (seen, signal) => call('GET', seen ? `/api/pulse?seen=${encodeURIComponent(seen)}` : '/api/pulse', undefined, signal),
   refresh: () => call('POST', '/api/refresh', {}),
   company: (id) => call('GET', `/api/company/${id}`),
   voucher: (id, voucherId) => call('GET', `/api/company/${id}/voucher/${voucherId}`),

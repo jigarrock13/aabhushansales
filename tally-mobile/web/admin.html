@@ -19,7 +19,7 @@
     <section class="leaf"><h2>Your iPhone</h2><div id="phone"></div></section>
     <section class="leaf"><h2>Computers running Tally</h2><p>Add every computer that has one of your companies open. This computer is <b>localhost</b>.</p><div id="pcs"></div>
       <form id="addPc" class="inline"><div class="field"><label for="host">Computer name or IP address</label><input id="host" placeholder="192.168.1.20" autocomplete="off" required></div><div class="field port"><label for="port">Port</label><input id="port" value="9000" inputmode="numeric"></div><button class="btn">Add computer</button></form></section>
-    <section class="leaf"><h2>Phone address</h2><p>The private https address that leads to this computer. It fills in by itself with Tailscale.</p><form id="setAddress" class="inline"><div class="field"><label for="address">Address</label><input id="address" placeholder="https://office-pc.your-name.ts.net" autocomplete="off"></div><button class="btn">Save address</button></form></section>
+    <section class="leaf"><h2>Private link</h2><p id="link"></p></section>
     <section class="leaf" id="waitingBox" hidden><h2>Entries not in Tally yet</h2><div id="waiting"></div></section>
     <p class="fine err" id="error" role="alert"></p>
   </main>

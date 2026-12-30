@@ -5,7 +5,7 @@ export function createStore(api, db) {
   let state = { ready: false, paired: true, link: 'connecting', pulse: { companies: [], entries: [] }, data: {}, selected: 'all', outbox: [], rates: {}, checkedAt: null };
   const listeners = new Set();
   const set = (patch) => { state = { ...state, ...patch }; for (const l of listeners) l(); };
-  let running = null, timer = null, lastFull = 0;
+  let running = null, queued = null, held = null, timer = null, lastFull = 0;
 
   // Every change starts from the newest list and is made in one step; only the writing to disk takes time, one after another.
   // Otherwise two changes at the same moment could each save their own version and drop the other's bill.
@@ -35,9 +35,15 @@ export function createStore(api, db) {
     }
   }
 
-  async function syncOnce() {
+  /** Waits for news from the computer. Stops at once when the app has something to do. */
+  async function holdForNews() {
+    const h = held = new AbortController(), late = setTimeout(() => h.abort(new Error('late')), 32e3);
+    try { return await api.pulse(state.pulse.rev, h.signal); } catch (err) { if (h.signal.aborted && h.signal.reason?.message !== 'late') return null; throw err; } finally { clearTimeout(late); held = null; }
+  }
+  async function syncOnce(wait) {
     try {
-      let pulse = await api.pulse();
+      let pulse = wait && state.link === 'live' && state.pulse.rev && !undelivered(state.pulse).length ? await holdForNews() : await api.pulse();
+      if (!pulse) return;
       set({ paired: true, link: 'live' });
       if (undelivered(pulse).length) { await handOver(pulse); pulse = await api.pulse(); }
       const data = { ...state.data };
@@ -54,10 +60,16 @@ export function createStore(api, db) {
     }
   }
   const busy = () => entries().some((e) => ['phone', 'waiting', 'sending', 'checking'].includes(e.status));
+  const run = (wait) => (running = syncOnce(wait).finally(() => {
+    running = null; clearTimeout(timer);
+    if (!globalThis.document?.hidden) timer = setTimeout(() => run(true), state.link !== 'live' ? 4000 : state.pulse.rev ? 100 : busy() ? 1500 : 5000);
+  }));
+  /** A fresh look right now. If one is already under way, another follows it, so nothing just saved is missed. */
   function sync() {
     clearTimeout(timer);
-    running ??= syncOnce().finally(() => { running = null; clearTimeout(timer); if (!globalThis.document?.hidden) timer = setTimeout(sync, state.link === 'live' ? (busy() ? 1500 : 5000) : 4000); });
-    return running;
+    if (!running) return run(false);
+    held?.abort();
+    return (queued ??= running.then(() => { queued = null; clearTimeout(timer); return running ?? run(false); }));
   }
 
   /** Every entry made on this phone, with where it has got to. */
@@ -74,7 +86,7 @@ export function createStore(api, db) {
     async start() {
       await load();
       navigator.storage?.persist?.().catch(() => {});
-      document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(timer) : sync()));
+      document.addEventListener('visibilitychange', () => (document.hidden ? (clearTimeout(timer), held?.abort()) : sync()));
       window.addEventListener('online', sync);
       sync();
     },

@@ -11,7 +11,7 @@ function Find-Node {
     foreach ($exe in $candidates) {
         if (-not (Test-Path -LiteralPath $exe)) { continue }
         $version = & $exe --version
-        if ($version -match '^v(\d+)\.(\d+)' -and ([int]$Matches[1] -gt 20 -or ([int]$Matches[1] -eq 20 -and [int]$Matches[2] -ge 10))) { return $exe }
+        if ($version -match '^v(\d+)\.(\d+)' -and ([int]$Matches[1] -gt 22 -or ([int]$Matches[1] -eq 22 -and [int]$Matches[2] -ge 19))) { return $exe }
     }
     return $null
 }

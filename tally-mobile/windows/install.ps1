@@ -11,6 +11,7 @@ if (-not $node) {
         exit 1
     }
     Write-Host 'Installing Node.js. Windows may ask for permission.'
+    winget upgrade --id OpenJS.NodeJS.LTS --exact --source winget --accept-package-agreements --accept-source-agreements
     winget install --id OpenJS.NodeJS.LTS --exact --source winget --accept-package-agreements --accept-source-agreements
     $node = Find-Node
     if (-not $node) { Write-Host 'Node.js was not installed. Install it from https://nodejs.org and run this again.' -ForegroundColor Yellow; exit 1 }
@@ -21,7 +22,7 @@ Write-Host "Node.js is ready: $node"
 Stop-Helper
 if ((Resolve-Path $source).Path -ne $App) {
     New-Item -ItemType Directory -Force -Path $App | Out-Null
-    foreach ($part in 'server', 'shared', 'web', 'windows') {
+    foreach ($part in 'server', 'shared', 'web', 'relay', 'windows') {
         $target = Join-Path $App $part
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
         Copy-Item -LiteralPath (Join-Path $source $part) -Destination $target -Recurse
@@ -43,15 +44,9 @@ foreach ($item in @(@{ Path = $Startup; Extra = ' -Quiet' }, @{ Path = $StartMen
     $link.Save()
 }
 
-# 4. The private link, when Tailscale is already on this computer
-$tailscale = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
-if (Test-Path -LiteralPath $tailscale) {
-    Write-Host 'Tailscale found. Opening the private link for your phone.'
-    & $tailscale serve --bg 8123
-    if ($LASTEXITCODE -ne 0) { Write-Host 'Tailscale needs one more step. Follow its message above, then run Install.bat again.' -ForegroundColor Yellow }
-} else {
-    Write-Host 'Tailscale is not on this computer yet. See step 3 of the guide (README.md).' -ForegroundColor Yellow
-}
+# 4. The private link to the iPhone, on your own free Cloudflare account
+& $node (Join-Path $App 'relay\setup.js')
+if ($LASTEXITCODE -ne 0) { Write-Host 'The private link is not ready yet. Run Install.bat again to finish it. Everything else is set up.' -ForegroundColor Yellow }
 
 # 5. Is Tally listening?
 try {

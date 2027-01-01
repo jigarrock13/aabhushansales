@@ -1,0 +1,20 @@
+# Lets Render (free hosting) run the call agent in call-agent/. The website does not use this file.
+services:
+  - type: web
+    name: aabhushan-call-agent
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./call-agent/Dockerfile
+    dockerContext: ./call-agent
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - call-agent/**
+    envVars:
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: TEST_PASSWORD
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        generateValue: true

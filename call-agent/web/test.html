@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Aabhushan Sales: call agent test</title>
+<style>
+:root{--bg:#faf8f3;--ink:#26221a;--muted:#6b6454;--line:#e2dccd;--gold:#7b5e1a;--card:#fff;--bad:#a3261f;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
+main{max-width:560px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:32px 0 8px}
+p{margin:0 0 12px}.muted{color:var(--muted);font-size:14px}
+label{display:block;font-weight:600;margin:16px 0 4px}
+input{width:100%;font-size:16px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+button{font:600 16px system-ui,sans-serif;padding:12px 18px;min-height:48px;border-radius:8px;border:1px solid var(--gold);background:var(--card);color:var(--gold);cursor:pointer}
+button.main{width:100%;background:var(--gold);color:#fff}button.end{background:var(--bad);border-color:var(--bad)}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #c9a84c;outline-offset:2px}
+#note{min-height:24px;margin-top:12px}.bad{color:var(--bad)}
+ul{padding-left:20px;margin:0 0 12px}
+.call{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0 0 12px;overflow-wrap:anywhere}
+.call dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:6px 0}.call dt{color:var(--muted)}.call dd{margin:0}
+summary{cursor:pointer;color:var(--gold);padding:6px 0}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Call agent test</h1>
+  <p class="muted">Talk to the AI here before you connect WhatsApp. Earphones give the best result.</p>
+
+  <form id="login">
+    <label for="password">Test password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <p style="margin-top:12px"><button class="main">Open</button></p>
+  </form>
+
+  <section id="app" hidden>
+    <button id="talk" class="main">Start test call</button>
+    <h2>WhatsApp calls</h2>
+    <div id="whatsapp"></div>
+    <h2>Recent calls</h2>
+    <div id="calls"></div>
+  </section>
+  <p id="note" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let password = sessionStorage.getItem("password") || "";
+let live = null;
+
+const note = (text, bad) => { $("note").textContent = text; $("note").className = bad ? "bad" : ""; };
+const el = (tag, text) => { const e = document.createElement(tag); if (text) e.textContent = text; return e; };
+
+async function api(path, method = "GET") {
+  const response = await fetch(path, { method, headers: { "X-Test-Password": password } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.detail || "The server did not answer"), { status: response.status });
+  return data;
+}
+
+async function refresh() {
+  const data = await api("/api/status");
+  sessionStorage.setItem("password", password);
+  $("login").hidden = true; $("app").hidden = false;
+  if (!live) $("talk").disabled = !data.google_key;
+  if (!data.google_key) note("GOOGLE_API_KEY is not set on the server yet.", true);
+
+  const box = $("whatsapp"); box.replaceChildren();
+  if (data.whatsapp_missing.length) {
+    box.append(el("p", "Not connected yet. Add these settings on the server:"));
+    const list = el("ul"); data.whatsapp_missing.forEach(name => list.append(el("li", name))); box.append(list);
+  } else {
+    box.append(el("p", "Settings are in place. A new number also needs calling turned on once."));
+    const button = el("button", "Turn on calling for this number");
+    button.onclick = async () => {
+      button.disabled = true; note("Asking Meta…");
+      try { await api("/api/turn-on-calls", "POST"); note("Calling is on. Open the chat with this number in WhatsApp and tap the phone icon."); }
+      catch (error) { note("Meta said: " + error.message, true); }
+      button.disabled = false;
+    };
+    box.append(button);
+    if (!data.owner_number) { const p = el("p", "Add OWNER_WHATSAPP to get a message after each call."); p.className = "muted"; p.style.marginTop = "12px"; box.append(p); }
+  }
+
+  const calls = $("calls"); calls.replaceChildren();
+  if (!data.calls.length) calls.append(el("p", "No calls yet."));
+  const labels = { reason: "Reason", summary: "Wants", items: "Items", quantity: "Quantity", city: "City", needed_by: "Needed by" };
+  for (const call of data.calls) {
+    const card = el("div"); card.className = "call";
+    const number = call.caller_number ? "+" + call.caller_number : call.channel;
+    card.append(el("strong", (call.details.caller_name || call.profile_name || "Name not given") + ", " + number));
+    const when = el("div", call.started_at + ", " + Math.floor(call.seconds / 60) + " min " + call.seconds % 60 + " sec"); when.className = "muted"; card.append(when);
+    const facts = el("dl");
+    for (const key in labels) if (call.details[key]) facts.append(el("dt", labels[key]), el("dd", call.details[key].replaceAll("_", " ")));
+    card.append(facts.children.length ? facts : el("p", "No details were saved."));
+    if (call.error) { const p = el("p", "Problem: " + call.error); p.className = "bad"; card.append(p); }
+    if (call.transcript.length) {
+      const more = el("details"); more.append(el("summary", "What was said"));
+      call.transcript.forEach(line => more.append(el("p", line))); card.append(more);
+    }
+    calls.append(card);
+  }
+}
+
+// Sends the microphone to the server as 16 kHz, 16-bit audio in 20 ms pieces.
+const micCode = `registerProcessor("mic", class extends AudioWorkletProcessor {
+  constructor() { super(); this.at = 0; this.sum = 0; this.n = 0; this.out = []; }
+  process(inputs) {
+    const input = inputs[0][0]; if (!input) return true;
+    const step = 16000 / sampleRate;
+    for (const s of input) {
+      this.sum += s; this.n++; this.at += step;
+      if (this.at >= 1) {
+        this.at -= 1; const v = Math.max(-1, Math.min(1, this.sum / this.n));
+        this.out.push(v * 32767); this.sum = 0; this.n = 0;
+        if (this.out.length === 320) { const b = Int16Array.from(this.out).buffer; this.port.postMessage(b, [b]); this.out = []; }
+      }
+    }
+    return true;
+  }
+});`;
+
+async function start() {
+  const call = live = { sources: new Set(), next: 0 };
+  $("talk").textContent = "End call"; $("talk").classList.add("end"); note("Connecting…");
+  try {
+    call.audio = new AudioContext();
+    await call.audio.resume();
+    call.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    await call.audio.audioWorklet.addModule(URL.createObjectURL(new Blob([micCode], { type: "text/javascript" })));
+  } catch (error) {
+    stop("Could not use the microphone. Allow it in the browser and try again.", true); return;
+  }
+  if (live !== call) { release(call); return; }
+  const ws = call.ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ password }));
+    const node = new AudioWorkletNode(call.audio, "mic");
+    node.port.onmessage = event => ws.readyState === 1 && ws.send(event.data);
+    call.audio.createMediaStreamSource(call.mic).connect(node);
+    note("Call is on. Say something.");
+  };
+  ws.onmessage = event => {
+    if (typeof event.data === "string") { call.sources.forEach(s => s.stop()); call.sources.clear(); call.next = 0; return; }
+    const pcm = new Int16Array(event.data); if (!pcm.length) return;
+    const buffer = call.audio.createBuffer(1, pcm.length, 24000), data = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) data[i] = pcm[i] / 32768;
+    const source = call.audio.createBufferSource(); source.buffer = buffer; source.connect(call.audio.destination);
+    call.next = Math.max(call.next, call.audio.currentTime + 0.06); source.start(call.next); call.next += buffer.duration;
+    call.sources.add(source); source.onended = () => call.sources.delete(source);
+  };
+  ws.onclose = event => { if (live === call) stop(event.code >= 4000 ? event.reason : "Call ended.", event.code >= 4000); };
+}
+
+function release(call) {
+  call.mic?.getTracks().forEach(track => track.stop());
+  call.audio?.close().catch(() => {});
+}
+
+function stop(text, bad) {
+  const call = live; live = null;
+  if (call) { call.ws?.close(); release(call); }
+  $("talk").textContent = "Start test call"; $("talk").classList.remove("end"); note(text, bad);
+  setTimeout(() => refresh().catch(() => {}), 1500);
+}
+
+$("talk").onclick = () => live ? stop("Call ended.") : start();
+$("login").onsubmit = async event => {
+  event.preventDefault(); password = $("password").value.trim(); note("");
+  try { await refresh(); } catch (error) { note(error.status === 401 ? "Wrong password." : error.message, true); }
+};
+if (password) refresh().catch(() => sessionStorage.removeItem("password"));
+</script>
+</body>
+</html>
